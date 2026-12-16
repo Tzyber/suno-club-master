@@ -4,7 +4,7 @@ A zero-dependency Bash + FFmpeg club mastering CLI built for AI-generated tracks
 
 ## Why?
 
-AI music exports (like Suno WAVs) often come out around `-15 LUFS` with boxed low-mids (`~240 Hz`), narrow high-end stereo width, and unused peak headroom — while built-in AI "Remaster" tools re-synthesize the audio and often soften transients or make drops sound muffled.
+AI music exports (like Suno WAVs) often come out around `-15 LUFS` with boxed low-mids (`~240 Hz`), narrow high-end stereo width, and unused peak headroom. Meanwhile, built-in AI "Remaster" tools re-synthesize the audio and often soften transients or make drops sound muffled.
 
 `suno-club-master` applies pure, transparent DSP mastering locally without re-generating a single sample:
 - **64-bit float internal precision** (`dblp`) rendered out to **24-bit / 48 kHz WAV**
@@ -38,7 +38,7 @@ Input WAV
 
 - `bash`
 - `ffmpeg` (with `libsoxr` recommended; falls back cleanly if unavailable)
-- `python3` (standard library only — no `pip` packages required)
+- `python3` (standard library only, no `pip` packages required)
 
 ---
 
@@ -96,4 +96,4 @@ Add `--deharsh` to any preset to add a surgical `-1.8 dB @ 8.2 kHz` cut and soft
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -14,7 +14,7 @@ INPUTS=()
 
 usage() {
   cat <<EOF
-suno-club-master v${VERSION} — Transparent FFmpeg Club Mastering CLI for AI Audio (Suno, Udio, etc.)
+suno-club-master v${VERSION} - Transparent FFmpeg Club Mastering CLI for AI Audio (Suno, Udio, etc.)
 
 Usage:
   $(basename "$0") [options] <input1.wav> [input2.wav ...]
