@@ -178,11 +178,14 @@ class TestFileGuardsAndTPFix(unittest.TestCase):
             f1.write_bytes(b"1"); f2.write_bytes(b"2")
 
             fake_stats = scm.LoudnessStats(-15.0, 5.0, -3.5)
-            seen = {scm.normalize_key(out / "dup - Club Master.wav"): f1}
+            existing_out = out / "dup - Club Master.wav"
+            existing_out.write_bytes(b"already-written-by-f1")
+            seen = {scm.normalize_key(existing_out): f1}
 
             with mock.patch.object(scm, "probe_sample_rate", return_value=48000), \
                  mock.patch.object(scm, "measure_audio", return_value=fake_stats), \
                  mock.patch.object(scm, "render_and_measure") as mock_render:
+                # Must skip cleanly as collision even when existing_out exists and force=False
                 scm.process_track(
                     f2,
                     preset="club",
@@ -193,7 +196,7 @@ class TestFileGuardsAndTPFix(unittest.TestCase):
                     custom_sr=None,
                     custom_out=None,
                     out_dir=str(out),
-                    force=True,
+                    force=False,
                     analyze_only=False,
                     is_batch=True,
                     pre_chain="pre",

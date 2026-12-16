@@ -431,18 +431,19 @@ def process_track(
             "Refusing to overwrite source audio."
         )
 
-    if output_path.exists() and not force:
-        raise RuntimeError(
-            f"Output file already exists: '{output_path}'. "
-            "Use --force (-f) to overwrite."
-        )
-
     if real_out in seen_outputs:
         warn(
             f"Output filename collision: '{output_path}' was already generated from "
             f"'{seen_outputs[real_out]}'. Skipping '{input_path}' to avoid overwriting."
         )
         return
+
+    if output_path.exists() and not force:
+        raise RuntimeError(
+            f"Output file already exists: '{output_path}'. "
+            "Use --force (-f) to overwrite."
+        )
+
     seen_outputs[real_out] = input_path
 
     mode_label = f"{preset} + deharsh" if deharsh else preset
@@ -607,7 +608,10 @@ def main(argv: list[str] | None = None) -> int:
     pre_chain = build_pre_chain(args.preset, args.deharsh)
 
     if args.out_dir is not None:
-        Path(args.out_dir).mkdir(parents=True, exist_ok=True)
+        try:
+            Path(args.out_dir).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            die(f"Cannot create output directory '{args.out_dir}': {exc}")
 
     is_batch = len(inputs) > 1
     seen_outputs: dict[str, Path] = {}
@@ -634,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
                     resampler_name=resampler_name,
                     seen_outputs=seen_outputs,
                 )
-            except RuntimeError as exc:
+            except (RuntimeError, OSError) as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 had_errors = True
                 if not is_batch:
