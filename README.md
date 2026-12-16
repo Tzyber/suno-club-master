@@ -7,29 +7,30 @@ A lightweight Bash + FFmpeg club mastering CLI built for AI-generated tracks (Su
 AI music exports (like Suno WAVs) often come out around `-15 LUFS` with boxed low-mids (`~240 Hz`), narrow high-end stereo width, and unused peak headroom. Meanwhile, built-in AI "Remaster" tools re-synthesize the audio and often soften transients or make drops sound muffled.
 
 `suno-club-master` applies pure, transparent DSP mastering locally without re-generating a single sample:
-- **64-bit float internal precision** (`dblp`) rendered out to **24-bit / 48 kHz WAV**
+- **64-bit float internal precision** (`dblp`) rendered out to **24-bit WAV** at the track's **native sample rate** (preserves `44.1 kHz` or `48 kHz` automatically, or override with `--sr`)
 - **Surgical AI-audio tonal polish** (24 Hz subsonic cleanup, 82 Hz kick punch, 240 Hz mud reduction, controlled air lift)
-- **Phase-coherent Mid/Side matrix** that locks sub-bass `< 140 Hz` strictly mono while opening up high-frequency stereo width
-- **4x oversampled True-Peak limiting** (`192 kHz` via `soxr` → `alimiter` with adaptive release → `48 kHz`) with `-1.2 dB` ceiling to catch inter-sample peaks and downsampling ringing (`<= -1.0 dBTP`)
-- **Auto-Two-Pass loudness targeting** (automatically measures each track and hits your target LUFS cleanly without over-driving the limiter)
-- **Optional `--deharsh` mode** to tame metallic AI hi-hat shimmer (`7–10 kHz`)
+- **Mid/Side matrix with 140 Hz mono sub lock** (keeps sub-bass `< 140 Hz` tight and club-ready mono while gently widening highs above 3 kHz)
+- **True 4x oversampled limiting** (`4 * sample_rate` via `soxr`, with automatic `swr` fallback -> lookahead `alimiter` with adaptive release -> downsample back to native rate) plus an active **True-Peak guardrail** that re-renders with a tighter ceiling if downsampling ringing ever exceeds `-1.0 dBTP`
+- **Auto-Two-Pass loudness targeting** (automatically measures each track and converges onto your target LUFS without over-driving the limiter)
+- **Optional `--deharsh` mode** to tame metallic AI hi-hat shimmer (`7-10 kHz`)
+- **Safe file handling** (atomic temp-file writes with cleanup on `Ctrl+C`, plus same-file overwrite protection)
 
 ---
 
 ## Signal Chain
 
 ```text
-Input WAV
+Input WAV (e.g. 44.1 kHz or 48 kHz)
   └─► 64-bit Float (dblp)
         └─► 24 Hz High-Pass (subsonic cleanup)
               └─► Surgical EQ (+0.9 dB @ 82 Hz | -1.3 dB @ 240 Hz | +0.6 dB @ 3.2 kHz | +1.2 dB shelf @ 8.5 kHz)
                     └─► Mid/Side Matrix
                           ├─► Mid:  untouched (vocals & kick stay dead-center)
                           └─► Side: 140 Hz High-Pass (mono sub lock) + High-Shelf (+2.0 dB @ 3 kHz)
-                                └─► 4x Oversampling (192 kHz soxr)
+                                └─► 4x Oversampling (e.g. 176.4 kHz or 192 kHz via soxr/swr)
                                       └─► Auto-Calibrated Lookahead Limiter (asc=true, ceiling -1.2 dB)
-                                            └─► Downsample to 48 kHz / 24-bit PCM WAV
-                                                  └─► EBU R128 Verification
+                                            └─► Downsample to native sample rate / 24-bit PCM WAV
+                                                  └─► EBU R128 + True-Peak Verification (<= -1.0 dBTP)
 ```
 
 ---
@@ -37,7 +38,7 @@ Input WAV
 ## Requirements
 
 - `bash`
-- `ffmpeg` (with `libsoxr` recommended; falls back cleanly if unavailable)
+- `ffmpeg` and `ffprobe` (`libsoxr` recommended; automatically falls back to `swr` if unavailable)
 - `python3` (standard library only, no `pip` packages required)
 
 ---
@@ -59,8 +60,8 @@ chmod +x suno-club-master.sh
 # Clean minimal pass (no tonal EQ, mono sub lock + transparent limiting only)
 ./suno-club-master.sh track.wav --preset clean
 
-# Custom loudness target
-./suno-club-master.sh track.wav --target -8.5
+# Custom loudness target or sample rate
+./suno-club-master.sh track.wav --target -8.5 --sr 48000
 
 # Batch master an entire folder
 ./suno-club-master.sh ./exports/*.wav --out-dir ./mastered
@@ -90,7 +91,7 @@ Add `--deharsh` to any preset to apply a surgical `-1.8 dB @ 8.2 kHz` shimmer cu
 | **Integrated Loudness** | `-15.1 LUFS` | **`-9.3 LUFS`** |
 | **Loudness Range (LRA)** | `5.6 LU` | **`4.4 LU`** |
 | **True Peak** | `-3.8 dBTP` | **`-1.2 dBTP`** (`0` clipped samples) |
-| **Sub (`20–60 Hz`) Side/Mid** | `-27.1 dB` | **`-45.7 dB`** (rock-solid mono) |
+| **Sub (`20-60 Hz`) Side/Mid** | `-27.1 dB` | **`-45.7 dB`** (rock-solid mono) |
 
 ---
 
