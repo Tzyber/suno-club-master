@@ -1,0 +1,18 @@
+# Audio files
+*.wav
+*.WAV
+*.mp3
+*.MP3
+*.flac
+*.FLAC
+*.ogg
+*.m4a
+*.aiff
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
