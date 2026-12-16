@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "suno-club-master"
+version = "0.3.0"
+description = "Lightweight cross-platform FFmpeg club mastering CLI for AI audio"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "Dominik Dörrier" }]
+dependencies = []
+
+[project.scripts]
+suno-club-master = "suno_club_master:main"
+
+[tool.setuptools]
+py-modules = ["suno_club_master"]
