@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 PRESET_DEFAULTS = {
     "club": -9.2,
@@ -521,7 +521,7 @@ def process_track(
                     out_sr,
                 )
 
-        # Single-pass True-Peak guardrail (re-renders at most once, then warns)
+        # Single-pass True-Peak guardrail (compensates loudness slightly, re-renders at most once)
         max_allowed_tp = (
             -1.0 if (not ceiling_explicit or ceiling_db <= -1.0) else (ceiling_db + 0.1)
         )
@@ -529,9 +529,13 @@ def process_track(
             backoff = (out_stats.true_peak - max_allowed_tp) + 0.15
             eff_ceiling_db = max(-6.0, eff_ceiling_db - backoff)
             eff_limit_lin = db_to_lin(eff_ceiling_db)
+            comp_gain = max(MIN_GAIN_DB, min(MAX_GAIN_DB, gain_db + 0.5 * backoff))
+            gain_db = comp_gain
+            level_in = db_to_lin(gain_db)
             print(
                 f"TP-Fix:  True Peak hit {out_stats.true_peak:.1f} dBTP "
-                f"-> lowering ceiling to {eff_ceiling_db:.2f} dB and re-rendering..."
+                f"-> lowering ceiling to {eff_ceiling_db:.2f} dB "
+                f"(gain: {gain_db:.2f} dB) and re-rendering..."
             )
             out_stats = render_and_measure(
                 input_path,
@@ -547,6 +551,11 @@ def process_track(
                 warn(
                     f"Final True Peak ({out_stats.true_peak:.1f} dBTP) still exceeds "
                     "ceiling tolerance. Consider lowering --ceiling."
+                )
+            if abs(target_lufs - out_stats.integrated) > 0.35:
+                warn(
+                    f"After True-Peak adjustment, loudness settled at "
+                    f"{out_stats.integrated:.1f} LUFS (target: {target_lufs:.1f} LUFS)."
                 )
 
         if os.name != "nt":

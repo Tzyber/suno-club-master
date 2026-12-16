@@ -118,6 +118,14 @@ Add `--deharsh` to any preset to apply a surgical `-1.8 dB @ 8.2 kHz` shimmer cu
 
 ---
 
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+---
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
