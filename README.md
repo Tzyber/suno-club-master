@@ -1,6 +1,6 @@
 # suno-club-master
 
-A zero-dependency Bash + FFmpeg club mastering CLI built for AI-generated tracks (Suno, Udio, etc.).
+A lightweight Bash + FFmpeg club mastering CLI built for AI-generated tracks (Suno, Udio, etc.). No DAW plugins, no cloud subscriptions, no `pip` packages.
 
 ## Why?
 
@@ -79,7 +79,7 @@ chmod +x suno-club-master.sh
 | `streaming` | `-11.0 LUFS` | Same tonal & M/S chain as `club`, gentler limiting for higher dynamic range |
 | `clean` | `-10.0 LUFS` | 24 Hz HPF + 140 Hz Mono Sub Lock + 4x Oversampled Limiting (no tonal EQ) |
 
-Add `--deharsh` to any preset to add a surgical `-1.8 dB @ 8.2 kHz` cut and soften high-end shelving.
+Add `--deharsh` to any preset to apply a surgical `-1.8 dB @ 8.2 kHz` shimmer cut (and soften high-end shelving on `club` and `streaming`).
 
 ---
 
