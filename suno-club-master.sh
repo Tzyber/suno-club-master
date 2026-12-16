@@ -2,7 +2,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-VERSION="0.2.0"
+VERSION="0.2.1"
 PRESET="club"
 TARGET_LUFS=""
 CEILING_DB="-1.2"
@@ -20,7 +20,9 @@ cleanup() {
     rm -f "$TMP_OUT"
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
   cat <<EOF
@@ -177,7 +179,7 @@ if sr_str:
         sys.exit("Output sample rate (--sr) must be between 22050 and 192000 Hz.")
 print(f"{10.0 ** (ceiling / 20.0):.5f}")
 PY
-)"
+)" || exit 1
 
 # Detect soxr availability for oversampling (clean fallback to swr)
 BUILDCONF="$(ffmpeg -hide_banner -buildconf 2>/dev/null || true)"
@@ -231,16 +233,25 @@ parse_ebur128() {
   i="$(awk '/Integrated loudness:/{f=1} f && /I:/{print $2; exit}' <<< "$log")"
   lra="$(awk '/Loudness range:/{f=1} f && /LRA:/{print $2; exit}' <<< "$log")"
   tp="$(awk '/True peak:/{f=1} f && /Peak:/{print $2; exit}' <<< "$log")"
+  [[ -n "$i" && -n "$lra" && -n "$tp" ]] || return 1
   printf "%s %s %s" "$i" "$lra" "$tp"
 }
 
-is_same_path() {
-  python3 - "$1" "$2" <<'PY'
+resolve_path() {
+  python3 - "$1" <<'PY'
 import os, sys
-p1 = os.path.realpath(sys.argv[1])
-p2 = os.path.realpath(sys.argv[2])
-sys.exit(0 if p1 == p2 else 1)
+print(os.path.realpath(sys.argv[1]))
 PY
+}
+
+is_generated_master_name() {
+  local name="$1"
+  [[ "$name" == *" - Club Master.wav" \
+  || "$name" == *" - Club Master (DeHarsh).wav" \
+  || "$name" == *" - Streaming Master.wav" \
+  || "$name" == *" - Streaming Master (DeHarsh).wav" \
+  || "$name" == *" - Clean Master.wav" \
+  || "$name" == *" - Clean Master (DeHarsh).wav" ]]
 }
 
 render_and_measure() {
@@ -256,9 +267,11 @@ render_and_measure() {
 aresample=${os_sr}${RESAMPLE_OPT},\
 alimiter=level_in=${lin}:level_out=1:limit=${lim}:attack=3:release=45:asc=true:asc_level=0.5:level=false:latency=true,\
 aresample=${out_sr}${RESAMPLE_OPT}[out]" \
-    -map "[out]" -c:a pcm_s24le -ar "$out_sr" "$tmp_file"
+    -map "[out]" -c:a pcm_s24le -ar "$out_sr" "$tmp_file" || return 1
 
-  ffmpeg -hide_banner -nostats -i "$tmp_file" -af "ebur128=peak=true:framelog=quiet" -f null - 2>&1
+  [[ -s "$tmp_file" ]] || return 1
+
+  ffmpeg -hide_banner -nostats -i "$tmp_file" -af "ebur128=peak=true:framelog=quiet" -f null - 2>&1 || return 1
 }
 
 [[ -n "$OUT_DIR" ]] && mkdir -p "$OUT_DIR"
@@ -266,8 +279,18 @@ aresample=${out_sr}${RESAMPLE_OPT}[out]" \
 MODE_LABEL="${PRESET}"
 [[ "$DEHARSH" -eq 1 ]] && MODE_LABEL="${MODE_LABEL} + deharsh"
 
+IS_BATCH=0
+[[ ${#INPUTS[@]} -gt 1 ]] && IS_BATCH=1
+declare -A SEEN_OUTPUTS=()
+
 for INPUT in "${INPUTS[@]}"; do
   [[ -f "$INPUT" ]] || die "File not found: $INPUT"
+
+  BASE="$(basename "$INPUT")"
+  if [[ "$IS_BATCH" -eq 1 && "$ANALYZE_ONLY" -eq 0 ]] && is_generated_master_name "$BASE"; then
+    echo "Skipping already mastered file: $INPUT"
+    continue
+  fi
 
   SRC_SR="$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of default=nw=1:nk=1 "$INPUT" | head -n 1 || true)"
   [[ -z "$SRC_SR" || ! "$SRC_SR" =~ ^[0-9]+$ ]] && SRC_SR="48000"
@@ -277,9 +300,10 @@ for INPUT in "${INPUTS[@]}"; do
   echo "============================================================"
   echo "Input:   $INPUT (${SRC_SR} Hz)"
 
-  RAW_LOG="$(ffmpeg -hide_banner -nostats -i "$INPUT" -af "ebur128=peak=true:framelog=quiet" -f null - 2>&1)"
-  read -r RAW_I RAW_LRA RAW_TP <<< "$(parse_ebur128 "$RAW_LOG")"
-  [[ -z "$RAW_I" || -z "$RAW_TP" ]] && die "Failed to measure EBU R128 stats for $INPUT"
+  RAW_LOG="$(ffmpeg -hide_banner -nostats -i "$INPUT" -af "ebur128=peak=true:framelog=quiet" -f null - 2>&1)" \
+    || die "Failed to analyze input audio: $INPUT"
+  RAW_STATS="$(parse_ebur128 "$RAW_LOG")" || die "Failed to parse EBU R128 stats for $INPUT"
+  read -r RAW_I RAW_LRA RAW_TP <<< "$RAW_STATS"
   echo "Raw:     ${RAW_I} LUFS | LRA ${RAW_LRA} LU | True Peak ${RAW_TP} dBTP"
 
   if [[ "$ANALYZE_ONLY" -eq 1 ]]; then
@@ -287,7 +311,6 @@ for INPUT in "${INPUTS[@]}"; do
   fi
 
   IN_DIR="$(dirname "$INPUT")"
-  BASE="$(basename "$INPUT")"
   STEM="${BASE%.*}"
   SUFFIX="Club Master"
   [[ "$PRESET" == "streaming" ]] && SUFFIX="Streaming Master"
@@ -305,20 +328,29 @@ for INPUT in "${INPUTS[@]}"; do
   OUT_PARENT="$(dirname "$OUTPUT")"
   mkdir -p "$OUT_PARENT"
 
-  if is_same_path "$INPUT" "$OUTPUT"; then
+  REAL_IN="$(resolve_path "$INPUT")" || die "Failed to resolve path: $INPUT"
+  REAL_OUT="$(resolve_path "$OUTPUT")" || die "Failed to resolve path: $OUTPUT"
+
+  if [[ "$REAL_IN" == "$REAL_OUT" ]]; then
     die "Output path resolves to the same file as input ($INPUT). Refusing to overwrite source audio."
   fi
+
+  if [[ -n "${SEEN_OUTPUTS[$REAL_OUT]+x}" ]]; then
+    warn "Output filename collision: '$OUTPUT' was already generated from '${SEEN_OUTPUTS[$REAL_OUT]}'. Skipping '$INPUT' to avoid overwriting."
+    continue
+  fi
+  SEEN_OUTPUTS["$REAL_OUT"]="$INPUT"
 
   echo "Mode:    ${MODE_LABEL} | Target: ${TARGET_LUFS} LUFS | Ceiling: ${CEILING_DB} dB | 4x OS (${OS_SR} -> ${OUT_SR} Hz, ${RESAMPLER_NAME})"
   echo "Pass 1:  Measuring pre-limiter level..."
 
   PASS1_LOG="$(ffmpeg -hide_banner -nostats -i "$INPUT" \
     -filter_complex "${PRE_CHAIN},ebur128=peak=true:framelog=quiet" \
-    -f null - 2>&1)"
-  read -r PRE_I _ PRE_TP <<< "$(parse_ebur128 "$PASS1_LOG")"
-  [[ -z "$PRE_I" || -z "$PRE_TP" ]] && die "Failed to measure pre-limiter EBU R128 stats for $INPUT"
+    -f null - 2>&1)" || die "Pass 1 measurement failed for $INPUT"
+  PRE_STATS="$(parse_ebur128 "$PASS1_LOG")" || die "Failed to parse pre-limiter EBU R128 stats for $INPUT"
+  read -r PRE_I _ PRE_TP <<< "$PRE_STATS"
 
-  read -r GAIN_DB LEVEL_IN CLAMPED <<< "$(python3 - "$PRE_I" "$PRE_TP" "$TARGET_LUFS" "$CEILING_DB" <<'PY'
+  GAIN_CALC="$(python3 - "$PRE_I" "$PRE_TP" "$TARGET_LUFS" "$CEILING_DB" <<'PY'
 import sys
 pre_i = float(sys.argv[1])
 pre_tp = float(sys.argv[2])
@@ -332,7 +364,9 @@ clamped = 1 if (raw_gain < -6.0 or raw_gain > 14.0) else 0
 gain_db = max(-6.0, min(14.0, raw_gain))
 print(f"{gain_db:.2f} {10.0 ** (gain_db / 20.0):.4f} {clamped}")
 PY
-)"
+)" || die "Gain calculation failed for $INPUT"
+  read -r GAIN_DB LEVEL_IN CLAMPED <<< "$GAIN_CALC"
+
   if [[ "$CLAMPED" -eq 1 ]]; then
     warn "Calculated gain hit safety clamp (${GAIN_DB} dB). Very quiet or loud source may miss target LUFS."
   fi
@@ -342,11 +376,13 @@ PY
   EFF_LIMIT_LIN="$LIMIT_LIN"
 
   echo "Pass 2:  Rendering 24-bit/${OUT_SR}Hz master (gain: ${GAIN_DB} dB | level_in=${LEVEL_IN})..."
-  OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")"
-  read -r OUT_I OUT_LRA OUT_TP <<< "$(parse_ebur128 "$OUT_LOG")"
+  OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")" \
+    || die "Pass 2 render failed for $INPUT"
+  OUT_STATS="$(parse_ebur128 "$OUT_LOG")" || die "Failed to parse output EBU R128 stats for $INPUT"
+  read -r OUT_I OUT_LRA OUT_TP <<< "$OUT_STATS"
 
-  # Refine loudness if outside +-0.25 LUFS tolerance
-  read -r NEED_REFINE NEW_GAIN NEW_LIN REFINE_CLAMPED <<< "$(python3 - "$OUT_I" "$TARGET_LUFS" "$GAIN_DB" <<'PY'
+  # Refine loudness once if outside +-0.25 LUFS tolerance
+  REFINE_CALC="$(python3 - "$OUT_I" "$TARGET_LUFS" "$GAIN_DB" <<'PY'
 import sys
 out_i = float(sys.argv[1])
 target = float(sys.argv[2])
@@ -363,7 +399,8 @@ if abs(err) > 0.25:
 else:
     print("0 0 0 0")
 PY
-)"
+)" || die "Refinement calculation failed for $INPUT"
+  read -r NEED_REFINE NEW_GAIN NEW_LIN REFINE_CLAMPED <<< "$REFINE_CALC"
 
   if [[ "$NEED_REFINE" -eq 1 ]]; then
     if [[ "$REFINE_CLAMPED" -eq 1 ]]; then
@@ -372,12 +409,14 @@ PY
     GAIN_DB="$NEW_GAIN"
     LEVEL_IN="$NEW_LIN"
     echo "Refine:  First pass hit ${OUT_I} LUFS -> adjusting gain to ${GAIN_DB} dB..."
-    OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")"
-    read -r OUT_I OUT_LRA OUT_TP <<< "$(parse_ebur128 "$OUT_LOG")"
+    OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")" \
+      || die "Refinement render failed for $INPUT"
+    OUT_STATS="$(parse_ebur128 "$OUT_LOG")" || die "Failed to parse refined EBU R128 stats for $INPUT"
+    read -r OUT_I OUT_LRA OUT_TP <<< "$OUT_STATS"
   fi
 
-  # True-Peak guardrail (enforces <= -1.0 dBTP unless user explicitly raised --ceiling above -1.0)
-  read -r TP_ACTION NEW_CEIL NEW_LIM <<< "$(python3 - "$OUT_TP" "$EFF_CEILING_DB" "$CEILING_SET" <<'PY'
+  # Single-pass True-Peak guardrail (re-renders at most once, then warns)
+  TP_CALC="$(python3 - "$OUT_TP" "$EFF_CEILING_DB" "$CEILING_SET" <<'PY'
 import sys
 out_tp = float(sys.argv[1])
 ceil_db = float(sys.argv[2])
@@ -390,14 +429,18 @@ if out_tp > max_allowed:
 else:
     print("0 0 0")
 PY
-)"
+)" || die "True-Peak check failed for $INPUT"
+  read -r TP_ACTION NEW_CEIL NEW_LIM <<< "$TP_CALC"
 
   if [[ "$TP_ACTION" -eq 1 ]]; then
     echo "TP-Fix:  True Peak hit ${OUT_TP} dBTP -> lowering ceiling to ${NEW_CEIL} dB and re-rendering..."
     EFF_CEILING_DB="$NEW_CEIL"
     EFF_LIMIT_LIN="$NEW_LIM"
-    OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")"
-    read -r OUT_I OUT_LRA OUT_TP <<< "$(parse_ebur128 "$OUT_LOG")"
+    OUT_LOG="$(render_and_measure "$INPUT" "$TMP_OUT" "$LEVEL_IN" "$EFF_LIMIT_LIN" "$OS_SR" "$OUT_SR")" \
+      || die "True-Peak re-render failed for $INPUT"
+    OUT_STATS="$(parse_ebur128 "$OUT_LOG")" || die "Failed to parse True-Peak re-render stats for $INPUT"
+    read -r OUT_I OUT_LRA OUT_TP <<< "$OUT_STATS"
+
     if python3 - "$OUT_TP" "$CEILING_DB" "$CEILING_SET" <<'PY'
 import sys
 out_tp = float(sys.argv[1])
@@ -411,6 +454,7 @@ PY
     fi
   fi
 
+  chmod 0644 "$TMP_OUT" 2>/dev/null || true
   mv -f "$TMP_OUT" "$OUTPUT"
   TMP_OUT=""
 
