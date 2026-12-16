@@ -109,7 +109,7 @@ def build_pre_chain(preset: str, deharsh: bool) -> str:
         side_eq = "highpass=f=140:poles=2,highshelf=f=3000:t=q:w=0.7:g=2.0"
 
     return (
-        f"[0:a]aformat=sample_fmts=dblp,{base_eq},"
+        f"[0:a]aformat=sample_fmts=dblp:channel_layouts=stereo,{base_eq},"
         "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0-0.5*c1,"
         "channelsplit=channel_layout=stereo[mid][side];"
         f"[side]{side_eq}[side_eq];"
@@ -154,7 +154,10 @@ def parse_ebur128(stderr_text: str) -> LoudnessStats:
     m_tp = re.search(r"True peak:\s*Peak:\s*([-+]?\d+(?:\.\d+)?)\s*dBFS", section)
 
     if not (m_i and m_lra and m_tp):
-        raise RuntimeError("Could not parse EBU R128 loudness summary from FFmpeg output.")
+        raise RuntimeError(
+            "Could not parse EBU R128 loudness summary from FFmpeg output "
+            "(input may be completely silent or unreadable)."
+        )
 
     return LoudnessStats(
         integrated=float(m_i.group(1)),
@@ -255,7 +258,7 @@ def expand_inputs(raw_inputs: list[str]) -> list[Path]:
             expanded.append(p)
             continue
         if any(ch in item for ch in ("*", "?", "[")):
-            matches = sorted(glob.glob(item))
+            matches = sorted(m for m in glob.glob(item) if os.path.isfile(m))
             if matches:
                 expanded.extend(Path(m) for m in matches)
                 continue
@@ -311,7 +314,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--ceiling",
         type=float,
-        default=-1.2,
+        default=None,
         metavar="dB",
         help="Oversampled limiter ceiling in dB (default: -1.2, enforces <= -1.0 dBTP)",
     )
@@ -347,10 +350,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
 
     args = parser.parse_args(argv)
-    args.ceiling_explicit = any(
-        tok == "--ceiling" or tok.startswith("--ceiling=")
-        for tok in (argv if argv is not None else sys.argv[1:])
-    )
+    args.ceiling_explicit = args.ceiling is not None
+    if args.ceiling is None:
+        args.ceiling = -1.2
     return args
 
 
@@ -373,7 +375,7 @@ def process_track(
     seen_outputs: dict[str, Path],
 ) -> None:
     if not input_path.is_file():
-        die(f"File not found: {input_path}")
+        raise RuntimeError(f"File not found: {input_path}")
 
     if is_batch and not analyze_only and is_generated_master_name(input_path.name):
         print(f"Skipping already mastered file: {input_path}")
@@ -417,7 +419,7 @@ def process_track(
     real_in = normalize_key(input_path)
     real_out = normalize_key(output_path)
     if real_in == real_out:
-        die(
+        raise RuntimeError(
             f"Output path resolves to the same file as input ({input_path}). "
             "Refusing to overwrite source audio."
         )
@@ -588,32 +590,37 @@ def main(argv: list[str] | None = None) -> int:
     is_batch = len(inputs) > 1
     seen_outputs: dict[str, Path] = {}
 
+    had_errors = False
     try:
         for input_path in inputs:
-            process_track(
-                input_path,
-                preset=args.preset,
-                deharsh=args.deharsh,
-                target_lufs=target_lufs,
-                ceiling_db=args.ceiling,
-                ceiling_explicit=args.ceiling_explicit,
-                custom_sr=args.sr,
-                custom_out=args.out,
-                out_dir=args.out_dir,
-                analyze_only=args.analyze_only,
-                is_batch=is_batch,
-                pre_chain=pre_chain,
-                resample_opt=resample_opt,
-                resampler_name=resampler_name,
-                seen_outputs=seen_outputs,
-            )
+            try:
+                process_track(
+                    input_path,
+                    preset=args.preset,
+                    deharsh=args.deharsh,
+                    target_lufs=target_lufs,
+                    ceiling_db=args.ceiling,
+                    ceiling_explicit=args.ceiling_explicit,
+                    custom_sr=args.sr,
+                    custom_out=args.out,
+                    out_dir=args.out_dir,
+                    analyze_only=args.analyze_only,
+                    is_batch=is_batch,
+                    pre_chain=pre_chain,
+                    resample_opt=resample_opt,
+                    resampler_name=resampler_name,
+                    seen_outputs=seen_outputs,
+                )
+            except RuntimeError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                had_errors = True
+                if not is_batch:
+                    return 1
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
-    except RuntimeError as exc:
-        die(str(exc))
 
-    return 0
+    return 1 if had_errors else 0
 
 
 if __name__ == "__main__":
