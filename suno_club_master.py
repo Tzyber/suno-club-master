@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 PRESET_DEFAULTS = {
     "club": -9.2,
@@ -275,7 +275,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         prog="suno-club-master",
         description=(
             "Lightweight cross-platform FFmpeg club mastering CLI for AI audio "
-            "(64-bit float, M/S mono sub lock, true 4x oversampled limiting, auto-two-pass LUFS)."
+            "(64-bit float, M/S near-mono sub, true 4x oversampled limiting, auto-two-pass LUFS)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -316,7 +316,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=None,
         metavar="dB",
-        help="Oversampled limiter ceiling in dB (default: -1.2, enforces <= -1.0 dBTP)",
+        help="Oversampled limiter ceiling in dB (default: -1.2, targets <= -1.0 dBTP with single auto-correction pass)",
     )
     parser.add_argument(
         "--sr",
@@ -336,6 +336,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="DIR",
         help="Directory for mastered output files (recommended for batch mode)",
+    )
+    parser.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing output master files",
     )
     parser.add_argument(
         "--analyze-only",
@@ -367,6 +373,7 @@ def process_track(
     custom_sr: int | None,
     custom_out: str | None,
     out_dir: str | None,
+    force: bool,
     analyze_only: bool,
     is_batch: bool,
     pre_chain: str,
@@ -422,6 +429,12 @@ def process_track(
         raise RuntimeError(
             f"Output path resolves to the same file as input ({input_path}). "
             "Refusing to overwrite source audio."
+        )
+
+    if output_path.exists() and not force:
+        raise RuntimeError(
+            f"Output file already exists: '{output_path}'. "
+            "Use --force (-f) to overwrite."
         )
 
     if real_out in seen_outputs:
@@ -604,6 +617,7 @@ def main(argv: list[str] | None = None) -> int:
                     custom_sr=args.sr,
                     custom_out=args.out,
                     out_dir=args.out_dir,
+                    force=args.force,
                     analyze_only=args.analyze_only,
                     is_batch=is_batch,
                     pre_chain=pre_chain,
